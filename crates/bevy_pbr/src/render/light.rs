@@ -2960,6 +2960,9 @@ pub fn per_view_shadow_pass<const IS_LATE: bool>(
     mut ctx: RenderContext,
 ) {
     let view_lights = view.into_inner();
+    if view_lights.lights.is_empty() {
+        return;
+    }
 
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();

@@ -318,6 +318,7 @@ impl GpuClusteredLights {
         render_device: &RenderDevice,
         render_queue: &RenderQueue,
     ) {
+        let light_count = self.len();
         if self.is_storage_buffer {
             if self.data.is_empty() {
                 self.data.push(GpuClusteredLight::default());
@@ -329,6 +330,8 @@ impl GpuClusteredLights {
         }
 
         self.data.write_buffer(render_device, render_queue);
+        // Padding keeps the GPU binding valid but does not represent lights.
+        self.data.truncate(light_count);
     }
 
     pub fn binding(&self) -> Option<BindingResource<'_>> {

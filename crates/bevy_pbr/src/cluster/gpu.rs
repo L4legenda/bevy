@@ -259,6 +259,15 @@ pub struct ClusterMetadata {
     farthest_z: u32,
 }
 
+impl ClusterMetadata {
+    fn clusterable_object_count(&self) -> u32 {
+        self.clustered_light_count
+            + self.reflection_probe_count
+            + self.irradiance_volume_count
+            + self.decal_count
+    }
+}
+
 /// Indirect draw parameters for the raster dispatch phase, built partially by
 /// the CPU and partially by the GPU.
 ///
@@ -301,6 +310,13 @@ pub struct ViewGpuClusteringBuffers {
 }
 
 impl ViewGpuClusteringBuffers {
+    fn has_clusterable_objects(&self) -> bool {
+        self.cluster_metadata_buffer
+            .get()
+            .clusterable_object_count()
+            != 0
+    }
+
     /// Creates a new, empty set of [`ViewGpuClusteringBuffers`] for a single
     /// view.
     pub(crate) fn new() -> ViewGpuClusteringBuffers {
@@ -843,6 +859,12 @@ fn cluster_on_gpu(
         return;
     };
 
+    // The cluster bindings are initialized with zero counts before rendering.
+    // They already describe empty clusters, even if the previous frame had objects.
+    if !view_gpu_clustering_buffers.has_clusterable_objects() {
+        return;
+    }
+
     let Some(view_clustering_readback_data) = render_view_clustering_readback_data
         .views
         .get(view_main_entity)
@@ -994,10 +1016,7 @@ fn cluster_on_gpu(
         );
 
         let clustering_cluster_metadata = clustering_cluster_metadata_buffer.get();
-        let clusterable_object_count = clustering_cluster_metadata.clustered_light_count
-            + clustering_cluster_metadata.reflection_probe_count
-            + clustering_cluster_metadata.irradiance_volume_count
-            + clustering_cluster_metadata.decal_count;
+        let clusterable_object_count = clustering_cluster_metadata.clusterable_object_count();
 
         let workgroup_count = clusterable_object_count.div_ceil(Z_SLICING_WORKGROUP_SIZE);
         compute_pass.dispatch_workgroups(workgroup_count, 1, 1);
@@ -1232,6 +1251,10 @@ fn prepare_clustering_bind_groups(
 
     // Create separate bind groups for each view.
     for (view_entity, view_gpu_clustering_buffers, view_cluster_bindings) in &views_query {
+        if !view_gpu_clustering_buffers.has_clusterable_objects() {
+            continue;
+        }
+
         let ViewClusterBuffers::Storage {
             clusterable_object_index_lists: ref maybe_clusterable_object_index_lists,
             cluster_offsets_and_counts: ref maybe_cluster_offsets_and_counts,
@@ -1538,6 +1561,10 @@ fn upload_view_gpu_clustering_buffers(
     render_queue: Res<RenderQueue>,
 ) {
     for mut view_gpu_clustering_buffers in &mut views_query {
+        if !view_gpu_clustering_buffers.has_clusterable_objects() {
+            continue;
+        }
+
         view_gpu_clustering_buffers
             .z_slices_buffer
             .write_buffer(&render_device);
@@ -1568,6 +1595,7 @@ pub fn extract_clusters_for_gpu_clustering(
     mut commands: Commands,
     mut main_world: ResMut<MainWorld>,
     render_view_clustering_index_list_sizes: Res<RenderViewClusteringReadbackData>,
+    gpu_clustering_buffers: Query<&ViewGpuClusteringBuffers>,
 ) {
     let mut views = main_world.query::<(Entity, RenderEntity, &mut Clusters, &Camera)>();
 
@@ -1583,6 +1611,17 @@ pub fn extract_clusters_for_gpu_clustering(
         }
 
         entity_commands.insert(ExtractedClusterConfig::from(&*clusters));
+
+        // Empty frames do not schedule a GPU readback. Ignore any completed
+        // readbacks from earlier frames and report the known empty result.
+        if gpu_clustering_buffers
+            .get(render_view_entity)
+            .is_ok_and(|buffers| !buffers.has_clusterable_objects())
+        {
+            clusters.last_frame_farthest_z = Some(f32::NAN);
+            clusters.last_frame_total_cluster_index_count = Some(0);
+            continue;
+        }
 
         // Read back statistics from the render world to the main world if we
         // have some.
@@ -1634,7 +1673,7 @@ pub(crate) fn prepare_clusters_for_gpu_clustering(
         return;
     };
 
-    let gpu_clustered_lights_storage = &global_clusterable_object_meta.gpu_clustered_lights;
+    let clustered_light_count = global_clusterable_object_meta.gpu_clustered_lights.len() as u32;
 
     let mut all_view_main_entities = MainEntityHashSet::default();
 
@@ -1670,7 +1709,6 @@ pub(crate) fn prepare_clusters_for_gpu_clustering(
         };
 
         // Count the number of each type of clusterable object that we have.
-        let clustered_light_count = gpu_clustered_lights_storage.data.len() as u32;
         let reflection_probe_count = match maybe_environment_maps {
             Some(view_reflection_probes) => view_reflection_probes.len() as u32,
             None => 0,
@@ -1702,16 +1740,27 @@ pub(crate) fn prepare_clusters_for_gpu_clustering(
 
         let mut entity_commands = commands.entity(view_entity);
 
+        let index_capacity = view_clustering_buffer_size_data.max_index_list_capacity;
         if let Some(mut bindings) = maybe_existing_cluster_bindings {
-            bindings.clear();
-            bindings.reserve_clusters(cluster_count);
-            bindings.reserve_indices(view_clustering_buffer_size_data.max_index_list_capacity);
-            bindings.write_buffers(render_device, &render_queue);
+            // An empty frame leaves these buffers zeroed. Rewrite them once
+            // after a populated frame, or when their required sizes change.
+            if new_metadata.clusterable_object_count() != 0
+                || maybe_existing_buffers
+                    .as_ref()
+                    .is_none_or(|buffers| buffers.has_clusterable_objects())
+                || bindings.n_offsets != cluster_count
+                || bindings.n_indices != index_capacity
+            {
+                bindings.clear();
+                bindings.reserve_clusters(cluster_count);
+                bindings.reserve_indices(index_capacity);
+                bindings.write_buffers(render_device, &render_queue);
+            }
         } else {
             let mut bindings =
                 ViewClusterBindings::new(BufferBindingType::Storage { read_only: false });
             bindings.reserve_clusters(cluster_count);
-            bindings.reserve_indices(view_clustering_buffer_size_data.max_index_list_capacity);
+            bindings.reserve_indices(index_capacity);
             bindings.write_buffers(render_device, &render_queue);
             entity_commands.insert(bindings);
         }

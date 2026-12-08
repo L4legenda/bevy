@@ -94,16 +94,25 @@ pub fn render_system(
     world.run_schedule(RenderGraph);
 
     {
-        let render_device = world.resource::<RenderDevice>();
         let render_queue = world.resource::<RenderQueue>();
 
-        let mut encoder =
-            render_device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-
-        crate::view::screenshot::submit_screenshot_commands(world, screenshot_state, &mut encoder);
-        crate::gpu_readback::submit_readback_commands(world, &mut encoder);
-
-        render_queue.submit([encoder.finish()]);
+        if crate::view::screenshot::has_pending_screenshot_commands(world)
+            || crate::gpu_readback::has_pending_readback_commands(world)
+        {
+            let render_device = world.resource::<RenderDevice>();
+            let mut encoder =
+                render_device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            crate::view::screenshot::submit_screenshot_commands(
+                world,
+                screenshot_state,
+                &mut encoder,
+            );
+            crate::gpu_readback::submit_readback_commands(world, &mut encoder);
+            render_queue.submit([encoder.finish()]);
+        } else {
+            // Flush any queued writes without submitting a no-op command buffer.
+            render_queue.submit([]);
+        }
     }
 
     {
