@@ -907,7 +907,10 @@ where
         let Some(ref buffer) = self.buffer else {
             return;
         };
-        render_queue.write_buffer(buffer, 0, must_cast_slice(&self.values[..]));
+        // The GPU initializes the reserved tail. Upload only the CPU prefix.
+        if !self.values.is_empty() {
+            render_queue.write_buffer(buffer, 0, must_cast_slice(&self.values[..]));
+        }
     }
 
     /// Returns true if this buffer is empty: i.e. if [`Self::len`] would return

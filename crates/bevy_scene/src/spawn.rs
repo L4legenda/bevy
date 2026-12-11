@@ -695,6 +695,13 @@ pub fn spawn_queued(
     mut reader: Local<MessageCursor<AssetEvent<ScenePatch>>>,
     mut list_reader: Local<MessageCursor<AssetEvent<SceneListPatch>>>,
 ) {
+    if world.resource::<QueuedScenes>().is_empty()
+        && reader.is_empty(world.resource::<Messages<AssetEvent<ScenePatch>>>())
+        && list_reader.is_empty(world.resource::<Messages<AssetEvent<SceneListPatch>>>())
+    {
+        return;
+    }
+
     world.resource_scope(|world, mut list_patches: Mut<Assets<SceneListPatch>>| {
         world.resource_scope(|world, mut waiting: Mut<WaitingScenes>| {
             world.resource_scope(|world, events: Mut<Messages<AssetEvent<ScenePatch>>>| {

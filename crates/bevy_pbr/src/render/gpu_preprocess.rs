@@ -596,6 +596,10 @@ pub fn allocate_uniforms(
     uniform_allocation_bind_groups: Res<UniformAllocationBindGroups>,
     mut render_context: RenderContext,
 ) {
+    if uniform_allocation_bind_groups.is_empty() {
+        return;
+    }
+
     let diagnostics = render_context.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
 
@@ -721,6 +725,10 @@ pub fn unpack_bins(
     bin_unpacking_bind_groups: Res<BinUnpackingBindGroups>,
     mut render_context: RenderContext,
 ) {
+    if bin_unpacking_bind_groups.is_empty() {
+        return;
+    }
+
     let diagnostics = render_context.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
 

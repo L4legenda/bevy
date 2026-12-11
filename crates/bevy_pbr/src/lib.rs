@@ -105,8 +105,10 @@ use bevy_ecs::prelude::*;
 use bevy_image::{Image, ImageSampler};
 use bevy_material::AlphaMode;
 use bevy_render::{
+    batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport},
     camera::sort_cameras,
     extract_resource::ExtractResourcePlugin,
+    init_gpu_resource,
     render_resource::{
         Extent3d, TextureDataOrder, TextureDescriptor, TextureDimension, TextureFormat,
         TextureUsages, TextureViewDescriptor, TextureViewDimension,
@@ -437,6 +439,16 @@ impl Plugin for PbrPlugin {
         };
 
         let global_cluster_settings = make_global_cluster_settings(render_app.world());
+        if !self.use_gpu_instance_buffer_builder {
+            // Camera phases must use the same batching mode as the mesh builder.
+            render_app.add_systems(
+                RenderStartup,
+                (|mut support: ResMut<GpuPreprocessingSupport>| {
+                    support.max_supported_mode = GpuPreprocessingMode::None;
+                })
+                .after(init_gpu_resource::<GpuPreprocessingSupport>),
+            );
+        }
         app.insert_resource(global_cluster_settings);
     }
 }
